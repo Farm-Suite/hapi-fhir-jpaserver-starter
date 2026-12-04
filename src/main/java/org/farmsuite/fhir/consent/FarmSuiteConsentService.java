@@ -4,6 +4,7 @@ import ca.uhn.fhir.jpa.api.dao.DaoRegistry;
 import ca.uhn.fhir.jpa.searchparam.SearchParameterMap;
 import ca.uhn.fhir.rest.api.server.IBundleProvider;
 import ca.uhn.fhir.rest.param.ReferenceParam;
+import ca.uhn.fhir.rest.param.TokenParam;
 import ca.uhn.fhir.rest.api.server.RequestDetails;
 import ca.uhn.fhir.rest.api.server.SystemRequestDetails;
 import ca.uhn.fhir.rest.server.exceptions.BaseServerResponseException;
@@ -37,7 +38,9 @@ import java.util.Optional;
  * llama a {@link #canSeeResource} por recurso, también en búsquedas, donde {@code REJECT} lo quita
  * del resultado) y, con {@link #mayWrite}, a los que va a escribir. La organización de quien accede
  * es la de su sesión: tras un token exchange es la organización para la que se emitió el token, que
- * es justo lo que distingue a una farmacia externa de la organización que gestiona al paciente.
+ * es justo lo que distingue a una farmacia externa de la organización que gestiona al paciente. Una
+ * sesión sin organización solo pasa sin Consent si es la del owner del tenant (su {@code PractitionerRole}
+ * en el tenant lleva el código {@code owner}); cualquier otro miembro sin organización necesita un Consent.
  *
  * <p>No se aplica a la cuenta de servicio ni a las lecturas internas del servidor.
  */
@@ -55,6 +58,14 @@ public class FarmSuiteConsentService implements IConsentService {
 
 	private static final String DENIED_KEY = "farmsuite.consent.denied";
 
+	/** Mismo system que usan Administration-MIC y sso-keycloak para buscar el PractitionerRole de un profesional. */
+	static final String ROLE_PRACTITIONER_ID_SYSTEM = "https://farmsuite.org/fhir/extensions/practitioner-role-practitioner-id";
+	/** El código que marca el PractitionerRole del owner del tenant (lo pone Administration-MIC al crearlo). */
+	static final String OWNER_CODE = "owner";
+	static final List<String> MEMBERSHIP_SYSTEMS = List.of(
+		"https://farmsuite.org/fhir/CodeSystem/practitioner-role-membership",
+		"https://farmsuite.org/fhir/DEFAULT/CodeSystem/practitioner-role-membership");
+
 	public FarmSuiteConsentService(
 		UserSessionRepository userSessionRepository,
 		PatientSubjectResolver patientSubjectResolver,
@@ -62,8 +73,8 @@ public class FarmSuiteConsentService implements IConsentService {
 		DaoRegistry daoRegistry,
 		TenantRequests tenantRequests,
 		TenantAccessService tenantAccess,
-		// true: una sesión sin organización no accede a datos de personas (por defecto se permite,
-		// porque el dueño del tenant puede no tener organización).
+		// true: una sesión sin organización no accede a datos de personas, ni siquiera la del owner (por
+		// defecto el owner sí accede y el resto de miembros sin organización, solo con Consent).
 		@Value("${farmsuite.consent.require-organization:false}") boolean requireOrganization
 	) {
 		this.userSessionRepository = userSessionRepository;
@@ -175,7 +186,8 @@ public class FarmSuiteConsentService implements IConsentService {
 			(organization, ancestor) -> patientSubjectResolver.isWithin(tenantId, organization, ancestor, requestDetails),
 			(patientId, actor, type, mode, now) -> permitsCached(tenantId, patientId, actor, type, mode, now, requestDetails),
 			Instant.now(),
-			requireOrganization);
+			requireOrganization,
+			() -> isTenantOwner(tenantId, actorPractitionerId, requestDetails));
 
 		if (decision == Decision.DENY) {
 			log.warn("Acceso DENEGADO: organization={} practitioner={} -> {}/{} (paciente {}{}, tenant {})",
@@ -183,7 +195,7 @@ public class FarmSuiteConsentService implements IConsentService {
 				resource.fhirType(), resource.getIdElement().getIdPart(), patient.get().patientId(),
 				patient.get().unresolved() ? ", sin poder leerlo" : "", tenantId);
 		} else if (decision == Decision.ALLOW_WITHOUT_ORGANIZATION_CONTEXT) {
-			log.warn("Acceso a datos de una persona sin poder clasificarlo (sin organización en la sesión o paciente sin managingOrganization): {}/{}",
+			log.warn("Acceso a datos de una persona sin managingOrganization, sin poder clasificarlo: {}/{}",
 				resource.fhirType(), resource.getIdElement().getIdPart());
 		}
 		return decision;
@@ -254,6 +266,36 @@ public class FarmSuiteConsentService implements IConsentService {
 		}
 		requestDetails.getUserData().put(key, context);
 		return context;
+	}
+
+	/**
+	 * ¿Tiene el profesional en el tenant un PractitionerRole activo marcado como owner? Se busca por el
+	 * identifier del practitioner, como Administration-MIC y sso-keycloak. Si no se puede comprobar, no lo es
+	 * (falla cerrado: sin organización solo verá lo que un Consent le cubra).
+	 */
+	private boolean isTenantOwner(String tenantId, String practitionerId, RequestDetails requestDetails) {
+		if (practitionerId == null || practitionerId.isBlank()) return false;
+		String key = "farmsuite.tenant-owner." + tenantId + "/" + practitionerId;
+		Object cached = requestDetails.getUserData().get(key);
+		if (cached instanceof Boolean known) return known;
+		boolean owner = false;
+		try {
+			SearchParameterMap map = new SearchParameterMap();
+			map.add(PractitionerRole.SP_IDENTIFIER, new TokenParam(ROLE_PRACTITIONER_ID_SYSTEM, practitionerId));
+			IBundleProvider roles = daoRegistry.getResourceDao(PractitionerRole.class).search(map, tenantRequests.systemIn(tenantId));
+			owner = roles.getAllResources().stream().anyMatch(r -> r instanceof PractitionerRole role && isOwnerRole(role));
+		} catch (RuntimeException e) {
+			log.warn("No se pudo comprobar si Practitioner/{} es owner del tenant {}: se trata como miembro", practitionerId, tenantId, e);
+		}
+		requestDetails.getUserData().put(key, owner);
+		return owner;
+	}
+
+	private static boolean isOwnerRole(PractitionerRole role) {
+		boolean active = !role.hasActive() || role.getActive();
+		boolean markedOwner = role.getCode().stream().flatMap(c -> c.getCoding().stream())
+			.anyMatch(c -> OWNER_CODE.equals(c.getCode()) && MEMBERSHIP_SYSTEMS.contains(c.getSystem()));
+		return active && markedOwner;
 	}
 
 	/** El profesional de un PractitionerRole del tenant, o {@code null} si no existe o no se puede leer. */

@@ -1,9 +1,11 @@
 name: Tests — FarmSuite
 
 # Workflow propio de FarmSuite (fichero nuevo para no chocar con el upstream al
-# sincronizar el fork). Ejecuta los tests unitarios y solo los IT de
-# org.farmsuite: los IT del starter (ca.uhn.fhir.jpa.starter.*) no arrancan con
-# la configuración de FarmSuite.
+# sincronizar el fork). Ejecuta los tests unitarios y todos los IT: los de
+# org.farmsuite (ejecución failsafe farmsuite-it) y los del starter original
+# (ca.uhn.fhir.jpa.starter.*, ejecución starter-it, con su configuración de test
+# src/test/resources/starter-it.yaml; los de Postgres/Elasticsearch levantan sus
+# contenedores con Testcontainers). No pasar -Dit.test: salta starter-it.
 #
 # .mvn/settings.xml autentica contra GitHub Packages (Farm-Suite/SSO) con
 # GITHUB_ACTOR/GITHUB_TOKEN. El GITHUB_TOKEN automático no puede leer paquetes
@@ -36,8 +38,8 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
           cache: 'maven'
-      - name: mvn verify (unitarios + IT de org.farmsuite)
-        run: mvn -B verify -Dit.test='org/farmsuite/**/*IT'
+      - name: mvn verify (unitarios + todos los IT)
+        run: mvn -B verify
       - name: Informes de tests
         if: failure()
         uses: actions/upload-artifact@v4
@@ -46,3 +48,4 @@ jobs:
           path: |
             target/surefire-reports
             target/failsafe-reports
+            target/failsafe-reports-starter

@@ -548,7 +548,8 @@
                     <!-- Tests heredados del starter (ca.uhn.fhir.jpa.starter): usan H2/Elasticsearch/Mdm y aquí fallan
                          porque el proyecto fuerza el driver de Postgres ("Driver org.postgresql.Driver claims to not
                          accept jdbcUrl jdbc:h2:mem"). Cada uno arranca un Spring completo (~25 min en total) y no
-                         prueban nada de FarmSuite. Se ejecutan a mano con -Dtest=... si se actualiza el starter. -->
+                         prueban nada de FarmSuite. Se ejecutan a mano con -Dtest=... si se actualiza el starter.
+                         Los *IT del starter sí corren: en la ejecución starter-it de failsafe, con starter-it.yaml. -->
                     <excludes combine.self="override">
                         <exclude>**/ca/uhn/fhir/jpa/starter/**</exclude>
                         <exclude>**/*StressTest*</exclude>
@@ -609,6 +610,36 @@
                 </executions>
             </plugin>
 
+            <!-- -Dit.test=... (el CI pasa 'org/farmsuite/**/*IT') sustituye los includes de TODAS las ejecuciones
+                 de failsafe: la de starter-it correría esos tests con la configuración del starter. Con it.test
+                 se salta starter-it (starter-it.skip=true); sin él, mvn verify corre las dos. skipITs se repite
+                 aquí porque el <skipITs> explícito de starter-it ya no lee -DskipITs. No se usa un
+                 profile: activar uno desactiva el profile "boot" (activeByDefault). -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-antrun-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>starter-it-skip</id>
+                        <phase>pre-integration-test</phase>
+                        <goals>
+                            <goal>run</goal>
+                        </goals>
+                        <configuration>
+                            <exportAntProperties>true</exportAntProperties>
+                            <target>
+                                <condition property="starter-it.skip" value="true" else="false">
+                                    <or>
+                                        <isset property="it.test"/>
+                                        <istrue value="${skipITs}"/>
+                                    </or>
+                                </condition>
+                            </target>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+
             <!-- This is to run the integration tests -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
@@ -618,11 +649,66 @@
                     <redirectTestOutputToFile>true</redirectTestOutputToFile>
                 </configuration>
                 <executions>
+                    <!-- Los IT propios, con su configuración en @SpringBootTest (AbstractFarmSuiteServerIT). -->
                     <execution>
+                        <id>farmsuite-it</id>
                         <goals>
                             <goal>integration-test</goal>
                             <goal>verify</goal>
                         </goals>
+                        <configuration>
+                            <includes combine.self="override">
+                                <include>org/farmsuite/**/*IT</include>
+                            </includes>
+                        </configuration>
+                    </execution>
+                    <!-- Los IT del starter original (ca.uhn.fhir.jpa.starter), en H2 salvo los que levantan Postgres o
+                         Elasticsearch con Testcontainers. Con application.yaml
+                         heredarían lo propio de FarmSuite (Postgres, esquema fhir, SSO, particiones, interceptores):
+                         spring.config.name=starter-it les da en su lugar src/test/resources/starter-it.yaml, el
+                         application.yaml del starter original. Las properties de cada @SpringBootTest siguen
+                         pesando más, así que cada test conserva las suyas. -->
+                    <execution>
+                        <id>starter-it</id>
+                        <goals>
+                            <goal>integration-test</goal>
+                            <goal>verify</goal>
+                        </goals>
+                        <configuration>
+                            <skipITs>${starter-it.skip}</skipITs>
+                            <!-- Qué corre, con <test> porque includes/excludes no admiten excluir un método:
+                                 todos los *IT de ca/uhn/fhir/jpa/starter, también los de Postgres y Elasticsearch
+                                 (PostgresLucenePatientIT, PostgresElasticsearchPatientIT, ElasticsearchLastNR4IT: levantan
+                                 sus contenedores con Testcontainers y, con starter-it.yaml, no heredan el esquema fhir),
+                                 salvo
+                                 - testValidateRemoteTerminology de ExampleServerR4IT y ExampleServerR5IT: validan contra
+                                   tx.fhir.org, que responde 401 al GET /metadata en XML que hace el cliente de HAPI.
+                                   Dependen de un servidor externo y no se arreglan sin tocar el test.
+                                 - testWebsocketSubscription de ExampleServerDstu3IT, ExampleServerR4IT y ExampleServerR5IT:
+                                   intermitentes por una carrera del propio test. Esperan a que la Subscription esté
+                                   "active" en la base y hacen bind enseguida, a veces antes de que el registro de
+                                   suscripciones la tenga ("Unknown subscription"), y el ping no llega.
+                                 Al estar en el pom, -Dit.test no lo cambia (y con it.test esta ejecución se salta). -->
+                            <test>
+                                ca/uhn/fhir/jpa/starter/**/*IT,
+                                !**/ExampleServerR4IT#testValidateRemoteTerminology,
+                                !**/ExampleServerR5IT#testValidateRemoteTerminology,
+                                !**/ExampleServerDstu3IT#testWebsocketSubscription,
+                                !**/ExampleServerR4IT#testWebsocketSubscription,
+                                !**/ExampleServerR5IT#testWebsocketSubscription
+                            </test>
+                            <systemPropertyVariables>
+                                <spring.config.name>starter-it</spring.config.name>
+                                <!-- El fork trae Spring Security (sso-interceptor) y el starter original no: sin
+                                     sso.oidc ni sso.inmemory pondría su login por defecto (HTTP 302 a /login).
+                                     Va como propiedad de sistema, no en starter-it.yaml, porque los
+                                     BinaryStorage*IT fijan su propio spring.config.location y no lo leerían. -->
+                                <spring.autoconfigure.exclude>org.springframework.boot.autoconfigure.elasticsearch.ElasticsearchRestClientAutoConfiguration,org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfiguration,org.springframework.boot.autoconfigure.security.servlet.SecurityFilterAutoConfiguration,org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration,org.springframework.boot.actuate.autoconfigure.security.servlet.ManagementWebSecurityAutoConfiguration</spring.autoconfigure.exclude>
+                            </systemPropertyVariables>
+                            <!-- Informes y resumen aparte: si no, el verify de una ejecución leería el de la otra -->
+                            <reportsDirectory>${project.build.directory}/failsafe-reports-starter</reportsDirectory>
+                            <summaryFile>${project.build.directory}/failsafe-reports-starter/failsafe-summary.xml</summaryFile>
+                        </configuration>
                     </execution>
                 </executions>
             </plugin>

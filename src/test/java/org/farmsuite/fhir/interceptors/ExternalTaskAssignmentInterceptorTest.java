@@ -285,6 +285,20 @@ class ExternalTaskAssignmentInterceptorTest {
 	}
 
 	@Test
+	void withoutPatientAnyActiveGrantIsEnoughWhateverTheTaskType() {
+		// Decidido: sin paciente no se mira el tipo de tarea. Un Consent de solo lectura sobre otro paciente
+		// basta para asignarle una tarea de tratamiento del tenant.
+		practitionerHasRoleInTenant(false);
+		when(catalogs.taskCapabilities("treatment")).thenReturn(new TaskCapabilities(Set.of(), Set.of("MedicationAdministration")));
+		when(consentFinder.hasActiveGrant(eq(TENANT), eq(new Actor("p1", null)), any(Instant.class))).thenReturn(true);
+
+		assertThatCode(() -> interceptor.onCreated(task("Practitioner/p1", null, "treatment"), request(TENANT)))
+			.doesNotThrowAnyException();
+
+		verify(consentFinder, never()).permits(anyString(), anyString(), any(), anyString(), any(), any());
+	}
+
+	@Test
 	void withoutPatientAndWithoutActiveGrantGets422() {
 		practitionerHasRoleInTenant(false);
 		when(consentFinder.hasActiveGrant(anyString(), any(Actor.class), any(Instant.class))).thenReturn(false);

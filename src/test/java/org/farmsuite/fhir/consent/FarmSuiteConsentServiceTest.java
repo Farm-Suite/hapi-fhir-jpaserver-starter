@@ -341,6 +341,90 @@ class FarmSuiteConsentServiceTest {
 		assertThat(service.canSeeResource(request(TENANT), observation("o1"), null)).isEqualTo(ConsentOutcome.PROCEED);
 	}
 
+	// --- sesión sin organización: el owner sí, el resto de miembros solo con Consent ---
+
+	private void withRoles(PractitionerRole... roles) {
+		IBundleProvider found = mock(IBundleProvider.class);
+		when(found.getAllResources()).thenReturn(List.of(roles));
+		when(roleDao.search(any(), any(RequestDetails.class))).thenReturn(found);
+	}
+
+	private static PractitionerRole membershipRole(String system, String code, boolean active) {
+		PractitionerRole role = new PractitionerRole();
+		role.setActive(active);
+		role.addCode().addCoding().setSystem(system).setCode(code);
+		return role;
+	}
+
+	@Test
+	void aMemberWithoutOrganizationDoesNotSeeAPersonWithoutAConsent() {
+		asSession("pr-marta", null, Kind.OWN_TENANT);
+		patientOf(new PatientFacts("p1", SubjectKind.PERSON, "org-farm"));
+		withRoles(membershipRole(FarmSuiteConsentService.MEMBERSHIP_SYSTEMS.get(0), "member", true));
+		consentGranted(false);
+
+		assertThat(service.canSeeResource(request(TENANT), observation("o1"), null)).isEqualTo(ConsentOutcome.REJECT);
+		assertThat(service.mayWrite(request(TENANT), observation("o1"), Access.WRITE)).isFalse();
+	}
+
+	@Test
+	void aMemberWithoutOrganizationSeesAPersonWhenAConsentCoversTheirPractitioner() {
+		asSession("pr-marta", null, Kind.OWN_TENANT);
+		patientOf(new PatientFacts("p1", SubjectKind.PERSON, "org-farm"));
+		withRoles();
+		consentGranted(true);
+
+		assertThat(service.canSeeResource(request(TENANT), observation("o1"), null)).isEqualTo(ConsentOutcome.PROCEED);
+		ArgumentCaptor<Actor> actor = ArgumentCaptor.forClass(Actor.class);
+		verify(consents).permits(eq(TENANT), eq("p1"), actor.capture(), eq("Observation"), eq(Access.READ), any());
+		assertThat(actor.getValue().practitionerId()).isEqualTo("pr-marta");
+	}
+
+	@Test
+	void theOwnerWithoutOrganizationSeesEveryPersonWithoutConsent() {
+		for (String system : FarmSuiteConsentService.MEMBERSHIP_SYSTEMS) {
+			asSession("pr-owner", null, Kind.OWN_TENANT);
+			patientOf(new PatientFacts("p1", SubjectKind.PERSON, "org-farm"));
+			withRoles(membershipRole(system, "owner", true));
+			consentGranted(false);
+
+			assertThat(service.canSeeResource(request(TENANT), observation("o1"), null)).isEqualTo(ConsentOutcome.PROCEED);
+		}
+	}
+
+	@Test
+	void anInactiveOwnerRoleOrAnOwnerCodeOfAnotherSystemDoesNotMakeTheOwner() {
+		asSession("pr-marta", null, Kind.OWN_TENANT);
+		patientOf(new PatientFacts("p1", SubjectKind.PERSON, "org-farm"));
+		withRoles(membershipRole(FarmSuiteConsentService.MEMBERSHIP_SYSTEMS.get(0), "owner", false),
+			membershipRole("https://example.org/otro", "owner", true));
+		consentGranted(false);
+
+		assertThat(service.canSeeResource(request(TENANT), observation("o1"), null)).isEqualTo(ConsentOutcome.REJECT);
+	}
+
+	@Test
+	void ifWhetherTheyAreTheOwnerCannotBeCheckedTheyAreTreatedAsAMember() {
+		asSession("pr-owner", null, Kind.OWN_TENANT);
+		patientOf(new PatientFacts("p1", SubjectKind.PERSON, "org-farm"));
+		when(roleDao.search(any(), any(RequestDetails.class))).thenThrow(new RuntimeException("caído"));
+		consentGranted(false);
+
+		assertThat(service.canSeeResource(request(TENANT), observation("o1"), null)).isEqualTo(ConsentOutcome.REJECT);
+	}
+
+	@Test
+	void whetherTheyAreTheOwnerIsLookedUpOncePerRequest() {
+		asSession("pr-owner", null, Kind.OWN_TENANT);
+		patientOf(new PatientFacts("p1", SubjectKind.PERSON, "org-farm"));
+		withRoles(membershipRole(FarmSuiteConsentService.MEMBERSHIP_SYSTEMS.get(0), "owner", true));
+		ServletRequestDetails details = request(TENANT);
+
+		service.canSeeResource(details, observation("o1"), null);
+		service.canSeeResource(details, observation("o2"), null);
+		verify(roleDao, times(1)).search(any(), any(RequestDetails.class));
+	}
+
 	// --- consentimientos: caché y auditoría ---
 
 	@Test
@@ -409,20 +493,13 @@ class FarmSuiteConsentServiceTest {
 	}
 
 	@Test
-	void theOrganizationIsRequiredToTouchPeopleDataWhenConfiguredSo() {
+	void theOrganizationIsRequiredToTouchPeopleDataWhenConfiguredSo_evenForTheOwner() {
 		service = new FarmSuiteConsentService(sessions, resolver, consents, daoRegistry, tenantRequests, tenantAccess, true);
 		asSession("pr-9", null, Kind.OWN_TENANT);
 		patientOf(new PatientFacts("p1", SubjectKind.PERSON, "org-farm"));
+		withRoles(membershipRole(FarmSuiteConsentService.MEMBERSHIP_SYSTEMS.get(0), "owner", true));
 		consentGranted(false);
 
 		assertThat(service.canSeeResource(request(TENANT), observation("o1"), null)).isEqualTo(ConsentOutcome.REJECT);
-	}
-
-	@Test
-	void withoutTheStrictSettingASessionWithoutOrganizationPasses_theOwnerMayHaveNone() {
-		asSession("pr-9", null, Kind.OWN_TENANT);
-		patientOf(new PatientFacts("p1", SubjectKind.PERSON, "org-farm"));
-
-		assertThat(service.canSeeResource(request(TENANT), observation("o1"), null)).isEqualTo(ConsentOutcome.PROCEED);
 	}
 }

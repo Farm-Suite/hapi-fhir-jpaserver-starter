@@ -14,20 +14,24 @@ import java.time.Instant;
  *   <li>Una persona la ve, <b>sin consentimiento</b>, la organización que la gestiona
  *       ({@code Patient.managingOrganization}) y las suborganizaciones de esta: acceden por la
  *       relación asistencial.</li>
- *   <li>Cualquier otro actor (una farmacia externa, otra granja, un médico autónomo) solo con un
- *       {@code Consent} activo concedido a su practitioner o a su organización, y para el modo que pida
- *       (leer, escribir; borrar nunca).</li>
+ *   <li>Una sesión sin organización la ve sin consentimiento solo si es la del propietario (owner) del
+ *       tenant. Un miembro sin organización no tiene relación asistencial con nadie: es uno más del
+ *       punto siguiente.</li>
+ *   <li>Cualquier otro actor (una farmacia externa, otra granja, un médico autónomo, un miembro sin
+ *       organización) solo con un {@code Consent} activo concedido a su practitioner o a su organización,
+ *       y para el modo que pida (leer, escribir; borrar nunca).</li>
  * </ol>
  *
- * Dos casos se permiten a propósito y quedan registrados como hueco, porque no se puede saber si
- * quien accede es externo: una sesión sin organización (p. ej. el dueño del tenant) y una persona
- * sin {@code managingOrganization} (datos anteriores a que fuese obligatorio).
+ * Un caso se permite a propósito y queda registrado como hueco, porque no se puede saber si quien
+ * accede es externo: una persona sin {@code managingOrganization} (datos anteriores a que fuese
+ * obligatorio) vista desde una sesión con organización.
  */
 public final class PersonAccessPolicy {
 
 	public enum Decision {
 		ALLOW_NOT_A_PERSON,
 		ALLOW_CARE_RELATIONSHIP,
+		ALLOW_TENANT_OWNER,
 		ALLOW_WITHOUT_ORGANIZATION_CONTEXT,
 		ALLOW_CONSENT,
 		DENY
@@ -45,6 +49,12 @@ public final class PersonAccessPolicy {
 		boolean permits(String patientId, Actor actor, String resourceType, Access access, Instant now);
 	}
 
+	/** ¿Es quien accede el propietario (owner) del tenant? Solo se pregunta si su sesión no tiene organización. */
+	@FunctionalInterface
+	public interface TenantOwner {
+		boolean isOwner();
+	}
+
 	private PersonAccessPolicy() {
 	}
 
@@ -57,10 +67,13 @@ public final class PersonAccessPolicy {
 		ConsentLookup consents,
 		Instant now
 	) {
-		return decide(patient, actor, resourceType, access, hierarchy, consents, now, false);
+		return decide(patient, actor, resourceType, access, hierarchy, consents, now, false, () -> false);
 	}
 
-	/** {@code requireOrganization}: una sesión sin organización se deniega en vez de permitirse. */
+	/**
+	 * {@code requireOrganization}: una sesión sin organización se deniega siempre, también la del owner.
+	 * {@code owner}: si la sesión no tiene organización, ¿es la del propietario del tenant?
+	 */
 	public static Decision decide(
 		PatientFacts patient,
 		Actor actor,
@@ -69,27 +82,28 @@ public final class PersonAccessPolicy {
 		Hierarchy hierarchy,
 		ConsentLookup consents,
 		Instant now,
-		boolean requireOrganization
+		boolean requireOrganization,
+		TenantOwner owner
 	) {
 		String actorOrganizationId = actor.organizationId();
 		if (patient.unresolved()) return Decision.DENY;
 		if (patient.kind() != SubjectKind.PERSON) return Decision.ALLOW_NOT_A_PERSON;
-		if (requireOrganization && isBlank(actorOrganizationId)) return Decision.DENY;
-		if (isBlank(actorOrganizationId) || isBlank(patient.managingOrganizationId())) {
-			return Decision.ALLOW_WITHOUT_ORGANIZATION_CONTEXT;
+		if (isBlank(actorOrganizationId)) {
+			if (requireOrganization) return Decision.DENY;
+			if (owner.isOwner()) return Decision.ALLOW_TENANT_OWNER;
+			return byConsent(patient, actor, resourceType, access, consents, now);
 		}
+		if (isBlank(patient.managingOrganizationId())) return Decision.ALLOW_WITHOUT_ORGANIZATION_CONTEXT;
 		if (hierarchy.isWithin(actorOrganizationId, patient.managingOrganizationId())) {
 			return Decision.ALLOW_CARE_RELATIONSHIP;
 		}
-		return consents.permits(patient.patientId(), actor, resourceType, access, now)
-			? Decision.ALLOW_CONSENT
-			: Decision.DENY;
+		return byConsent(patient, actor, resourceType, access, consents, now);
 	}
 
 	/**
 	 * Un externo al tenant (entra por Consent: un médico autónomo, una farmacia) no tiene relación
 	 * asistencial con nadie de él, así que no valen los atajos de {@link #decide}: los ids de organización
-	 * no significan lo mismo entre tenants, una sesión sin organización no es "el dueño del tenant" y un
+	 * no significan lo mismo entre tenants, no es el owner del tenant aunque no tenga organización y un
 	 * animal o un árbol tampoco se abre solo porque no sea una persona. Todo paciente, de la clase que
 	 * sea, se decide únicamente por un Consent que cubra al actor, el tipo y el modo pedidos.
 	 */
@@ -102,6 +116,10 @@ public final class PersonAccessPolicy {
 		Instant now
 	) {
 		if (patient.unresolved()) return Decision.DENY;
+		return byConsent(patient, actor, resourceType, access, consents, now);
+	}
+
+	private static Decision byConsent(PatientFacts patient, Actor actor, String resourceType, Access access, ConsentLookup consents, Instant now) {
 		return consents.permits(patient.patientId(), actor, resourceType, access, now)
 			? Decision.ALLOW_CONSENT
 			: Decision.DENY;
