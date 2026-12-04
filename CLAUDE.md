@@ -13,7 +13,11 @@ con upstream; si hace falta, extender desde `org.farmsuite.fhir`.
 ```bash
 mvn -q compile
 mvn test -Dtest=<Clase>       # la suite completa es lenta
+mvn verify                    # unitarios + TODOS los IT: org.farmsuite (farmsuite-it) y los del
+                              # starter original (starter-it). Es lo que corre el CI.
 ```
+
+`-Dit.test=...` o `-DskipITs` saltan la ejecución `starter-it` (y `-Dit.test` acota `farmsuite-it`).
 
 Arrancar con la run configuration de IntelliJ `Application` (puerto **8081**, `/fhir`). Con
 Keycloak local, activar el perfil `sso-local`.
@@ -29,5 +33,10 @@ Keycloak local, activar el perfil `sso-local`.
 - Los hooks `STORAGE_PRECOMMIT_*` pueden recibir `RequestPartitionId` nulo: usar
   `RequestDetails.getTenantId()` como respaldo.
 - Espejos hacia microservicios: best-effort, nunca bloquear la escritura FHIR.
+- Al traer cambios del HAPI original, si sus tests nuevos fallan por la configuración del fork, se
+  arregla en `src/test/resources/starter-it.yaml` (configuración de test de FarmSuite para los IT
+  del starter) o en la ejecución `starter-it` de failsafe en `pom.xml`; nunca tocando el código
+  del starter (`ca.uhn.fhir.jpa.starter`) ni sus tests o recursos de test. Si upstream cambia su
+  `application.yaml`, copiarlo a `starter-it.yaml` conservando el bloque final marcado FARMSUITE.
 - Por defecto el local corre contra un Postgres local propio (`Infra/local/docker-compose.yml`,
   perfil `local-db` activo en `application.yaml`), no contra la de pre.
