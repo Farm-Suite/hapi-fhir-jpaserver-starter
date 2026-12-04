@@ -7,7 +7,7 @@ import java.util.Set;
  * Acciones que puede llevar el claim {@code permissions} del JWT, codificadas como un
  * carácter por acción (formato SMART-like: "Patient.rs" = read+search sobre Patient).
  */
-enum PermissionAction {
+public enum PermissionAction {
 	READ('r'),
 	SEARCH('s'),
 	CREATE('c'),

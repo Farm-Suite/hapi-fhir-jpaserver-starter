@@ -14,22 +14,27 @@ import java.util.regex.Pattern;
  * sobre cualquier resourceType, pero siempre scoped al tenant vía {@code forTenantIds} — no
  * es un {@code allowAll()} global) — pensado para el rol "owner"/"admin" de un tenant.</p>
  */
-record FarmSuitePermission(String resourceType, Set<PermissionAction> actions) {
+public record FarmSuitePermission(String resourceType, Set<PermissionAction> actions) {
 
 	static final String WILDCARD_RESOURCE_TYPE = "*";
 
 	private static final Pattern PATTERN = Pattern.compile("^(\\*|[A-Za-z]+)\\.([a-z]+)$");
 
-	boolean isWildcard() {
+	public boolean isWildcard() {
 		return WILDCARD_RESOURCE_TYPE.equals(resourceType);
 	}
 
-	static FarmSuitePermission parse(String raw) {
+	public static FarmSuitePermission parse(String raw) {
 		Matcher matcher = PATTERN.matcher(raw);
 		if (!matcher.matches()) {
 			throw new IllegalArgumentException(
 				"Permiso con formato inválido: '" + raw + "' (esperado 'ResourceType.acciones', ej. 'Patient.rs')");
 		}
 		return new FarmSuitePermission(matcher.group(1), PermissionAction.parse(matcher.group(2)));
+	}
+
+	/** Si este permiso concede {@code action} sobre {@code type} (directamente o por el comodín {@code *}). */
+	public boolean grants(String type, PermissionAction action) {
+		return (isWildcard() || resourceType.equals(type)) && actions.contains(action);
 	}
 }
