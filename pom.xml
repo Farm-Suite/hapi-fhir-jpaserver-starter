@@ -662,7 +662,8 @@
                             </includes>
                         </configuration>
                     </execution>
-                    <!-- Los IT del starter original (ca.uhn.fhir.jpa.starter), en H2. Con application.yaml
+                    <!-- Los IT del starter original (ca.uhn.fhir.jpa.starter), en H2 salvo los que levantan Postgres o
+                         Elasticsearch con Testcontainers. Con application.yaml
                          heredarían lo propio de FarmSuite (Postgres, esquema fhir, SSO, particiones, interceptores):
                          spring.config.name=starter-it les da en su lugar src/test/resources/starter-it.yaml, el
                          application.yaml del starter original. Las properties de cada @SpringBootTest siguen
@@ -676,9 +677,10 @@
                         <configuration>
                             <skipITs>${starter-it.skip}</skipITs>
                             <!-- Qué corre, con <test> porque includes/excludes no admiten excluir un método:
-                                 todos los *IT de ca/uhn/fhir/jpa/starter salvo
-                                 - PostgresLucenePatientIT, PostgresElasticsearchPatientIT y ElasticsearchLastNR4IT
-                                   (necesitan Postgres o Elasticsearch). Pendiente: los arregla la tarea siguiente.
+                                 todos los *IT de ca/uhn/fhir/jpa/starter, también los de Postgres y Elasticsearch
+                                 (PostgresLucenePatientIT, PostgresElasticsearchPatientIT, ElasticsearchLastNR4IT: levantan
+                                 sus contenedores con Testcontainers y, con starter-it.yaml, no heredan el esquema fhir),
+                                 salvo
                                  - testValidateRemoteTerminology de ExampleServerR4IT y ExampleServerR5IT: validan contra
                                    tx.fhir.org, que responde 401 al GET /metadata en XML que hace el cliente de HAPI.
                                    Dependen de un servidor externo y no se arreglan sin tocar el test.
@@ -689,9 +691,6 @@
                                  Al estar en el pom, -Dit.test no lo cambia (y con it.test esta ejecución se salta). -->
                             <test>
                                 ca/uhn/fhir/jpa/starter/**/*IT,
-                                !**/PostgresLucenePatientIT,
-                                !**/PostgresElasticsearchPatientIT,
-                                !**/ElasticsearchLastNR4IT,
                                 !**/ExampleServerR4IT#testValidateRemoteTerminology,
                                 !**/ExampleServerR5IT#testValidateRemoteTerminology,
                                 !**/ExampleServerDstu3IT#testWebsocketSubscription,
