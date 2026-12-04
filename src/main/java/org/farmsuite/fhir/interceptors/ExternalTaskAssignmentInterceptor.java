@@ -47,7 +47,10 @@ import java.util.Optional;
  *       ({@code organization-type}, propiedad {@code external-service}).</li>
  *   <li>Con paciente ({@code Task.for}): el Consent tiene que cubrir al responsable para ese paciente, con la ficha
  *       y los recursos que pide el tipo de tarea ({@code Task.code}, propiedades {@code consent-read} y
- *       {@code consent-write} de {@code farm-task-type}). Sin paciente: basta un Consent vigente de acceso al tenant.</li>
+ *       {@code consent-write} de {@code farm-task-type}). Sin paciente: basta un Consent vigente de acceso al tenant,
+ *       sea cual sea el tipo de tarea y aunque ese Consent se limite a otro paciente o sea de solo lectura. Es una
+ *       decisión: una tarea sin paciente no abre datos clínicos por sí sola, y lo que el externo haga después lo
+ *       sigue limitando su Consent.</li>
  * </ul>
  *
  * <p>Solo se comprueba al crear la tarea y al cambiar su responsable, su paciente o su tipo. Las llamadas internas

@@ -113,29 +113,76 @@ class PersonAccessPolicyTest {
 			.isEqualTo(Decision.DENY);
 	}
 
+	private static final PersonAccessPolicy.TenantOwner OWNER = () -> true;
+	private static final PersonAccessPolicy.TenantOwner MEMBER = () -> false;
+
 	@Test
-	void sessionWithoutOrganization_orPersonWithoutManagingOrganization_cannotBeClassified_andIsAllowed() {
+	void aMemberWithoutOrganization_seesAPersonOnlyWithAConsentCoveringThem() {
+		for (String noOrganization : new String[] {null, " "}) {
+			Actor member = new Actor("pr-marta", noOrganization);
+			assertThat(PersonAccessPolicy.decide(person("org-1"), member, "Observation", Access.READ, ONLY_SELF, NO_CONSENT, NOW, false, MEMBER))
+				.isEqualTo(Decision.DENY);
+			assertThat(PersonAccessPolicy.decide(person("org-1"), member, "Observation", Access.READ, ONLY_SELF, ALWAYS_CONSENT, NOW, false, MEMBER))
+				.isEqualTo(Decision.ALLOW_CONSENT);
+		}
+		// También una persona sin managingOrganization: sin organización no hay hueco que valga.
+		assertThat(PersonAccessPolicy.decide(person(null), new Actor("pr-marta", null), "Observation", Access.READ, ONLY_SELF, NO_CONSENT, NOW, false, MEMBER))
+			.isEqualTo(Decision.DENY);
+	}
+
+	@Test
+	void theConsentForAMemberWithoutOrganization_isLookedUpForTheirPractitioner_typeAndMode() {
+		ConsentLookup onlyMartaReading = (p, a, t, m, n) -> "pr-marta".equals(a.practitionerId()) && "Observation".equals(t) && m == Access.READ;
+		assertThat(PersonAccessPolicy.decide(person("org-1"), new Actor("pr-marta", null), "Observation", Access.READ, ONLY_SELF, onlyMartaReading, NOW, false, MEMBER))
+			.isEqualTo(Decision.ALLOW_CONSENT);
+		assertThat(PersonAccessPolicy.decide(person("org-1"), new Actor("pr-marta", null), "Observation", Access.WRITE, ONLY_SELF, onlyMartaReading, NOW, false, MEMBER))
+			.isEqualTo(Decision.DENY);
+		assertThat(PersonAccessPolicy.decide(person("org-1"), new Actor("pr-other", null), "Observation", Access.READ, ONLY_SELF, onlyMartaReading, NOW, false, MEMBER))
+			.isEqualTo(Decision.DENY);
+	}
+
+	@Test
+	void theOwnerWithoutOrganization_seesEveryPersonWithoutConsent() {
+		assertThat(PersonAccessPolicy.decide(person("org-1"), new Actor("pr-owner", null), "Observation", Access.READ, ONLY_SELF, NO_CONSENT, NOW, false, OWNER))
+			.isEqualTo(Decision.ALLOW_TENANT_OWNER);
+		assertThat(PersonAccessPolicy.decide(person(null), new Actor("pr-owner", " "), "Observation", Access.WRITE, ONLY_SELF, NO_CONSENT, NOW, false, OWNER))
+			.isEqualTo(Decision.ALLOW_TENANT_OWNER);
+	}
+
+	@Test
+	void whetherTheyAreTheOwner_isOnlyAskedOfASessionWithoutOrganization() {
+		PersonAccessPolicy.TenantOwner mustNotBeAsked = () -> { throw new AssertionError("no debía preguntarse"); };
+		assertThat(PersonAccessPolicy.decide(person("org-1"), new Actor(null, "org-1"), "Observation", Access.READ, ONLY_SELF, NO_CONSENT, NOW, false, mustNotBeAsked))
+			.isEqualTo(Decision.ALLOW_CARE_RELATIONSHIP);
+		assertThat(PersonAccessPolicy.decide(new PatientFacts("a1", SubjectKind.ANIMAL, "org-1"), new Actor(null, null), "Observation", Access.READ, ONLY_SELF, NO_CONSENT, NOW, false, mustNotBeAsked))
+			.isEqualTo(Decision.ALLOW_NOT_A_PERSON);
+	}
+
+	@Test
+	void withoutKnowingTheyAreTheOwner_aSessionWithoutOrganizationNeedsAConsent() {
 		assertThat(PersonAccessPolicy.decide(person("org-1"), new Actor(null, null), "Observation", Access.READ, ONLY_SELF, NO_CONSENT, NOW))
-			.isEqualTo(Decision.ALLOW_WITHOUT_ORGANIZATION_CONTEXT);
-		assertThat(PersonAccessPolicy.decide(person("org-1"), new Actor(null, " "), "Observation", Access.READ, ONLY_SELF, NO_CONSENT, NOW))
-			.isEqualTo(Decision.ALLOW_WITHOUT_ORGANIZATION_CONTEXT);
+			.isEqualTo(Decision.DENY);
+	}
+
+	@Test
+	void aPersonWithoutManagingOrganization_cannotBeClassifiedFromASessionWithOrganization_andIsAllowed() {
 		assertThat(PersonAccessPolicy.decide(person(null), new Actor(null, "pharmacy-ext"), "Observation", Access.READ, ONLY_SELF, NO_CONSENT, NOW))
 			.isEqualTo(Decision.ALLOW_WITHOUT_ORGANIZATION_CONTEXT);
 	}
 
 	@Test
-	void requireOrganization_deniesASessionWithoutOrganization_butNotOneThatHasIt() {
-		assertThat(PersonAccessPolicy.decide(person("org-1"), new Actor(null, null), "Observation", Access.READ, ONLY_SELF, ALWAYS_CONSENT, NOW, true))
+	void requireOrganization_deniesASessionWithoutOrganization_evenTheOwner_butNotOneThatHasIt() {
+		assertThat(PersonAccessPolicy.decide(person("org-1"), new Actor(null, null), "Observation", Access.READ, ONLY_SELF, ALWAYS_CONSENT, NOW, true, OWNER))
 			.isEqualTo(Decision.DENY);
-		assertThat(PersonAccessPolicy.decide(person("org-1"), new Actor(null, " "), "Observation", Access.READ, ONLY_SELF, ALWAYS_CONSENT, NOW, true))
+		assertThat(PersonAccessPolicy.decide(person("org-1"), new Actor(null, " "), "Observation", Access.READ, ONLY_SELF, ALWAYS_CONSENT, NOW, true, OWNER))
 			.isEqualTo(Decision.DENY);
-		assertThat(PersonAccessPolicy.decide(person("org-1"), new Actor(null, "org-1"), "Observation", Access.READ, ONLY_SELF, NO_CONSENT, NOW, true))
+		assertThat(PersonAccessPolicy.decide(person("org-1"), new Actor(null, "org-1"), "Observation", Access.READ, ONLY_SELF, NO_CONSENT, NOW, true, MEMBER))
 			.isEqualTo(Decision.ALLOW_CARE_RELATIONSHIP);
 	}
 
 	@Test
 	void requireOrganization_doesNotAffectAnimalsOrPlants() {
-		assertThat(PersonAccessPolicy.decide(new PatientFacts("a1", SubjectKind.ANIMAL, "org-1"), new Actor(null, null), "Observation", Access.READ, ONLY_SELF, NO_CONSENT, NOW, true))
+		assertThat(PersonAccessPolicy.decide(new PatientFacts("a1", SubjectKind.ANIMAL, "org-1"), new Actor(null, null), "Observation", Access.READ, ONLY_SELF, NO_CONSENT, NOW, true, MEMBER))
 			.isEqualTo(Decision.ALLOW_NOT_A_PERSON);
 	}
 
@@ -143,7 +190,7 @@ class PersonAccessPolicyTest {
 	void aPatientThatCouldNotBeRead_isDeniedEvenToItsManagingOrganization() {
 		assertThat(PersonAccessPolicy.decide(PatientFacts.unresolved("p1"), new Actor(null, "org-1"), "Observation", Access.READ, ONLY_SELF, ALWAYS_CONSENT, NOW))
 			.isEqualTo(Decision.DENY);
-		assertThat(PersonAccessPolicy.decide(PatientFacts.unresolved("p1"), new Actor(null, null), "Observation", Access.READ, ONLY_SELF, ALWAYS_CONSENT, NOW))
+		assertThat(PersonAccessPolicy.decide(PatientFacts.unresolved("p1"), new Actor(null, null), "Observation", Access.READ, ONLY_SELF, ALWAYS_CONSENT, NOW, false, OWNER))
 			.isEqualTo(Decision.DENY);
 	}
 }
