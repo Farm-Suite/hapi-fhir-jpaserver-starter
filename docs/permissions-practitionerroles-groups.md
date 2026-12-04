@@ -43,6 +43,12 @@ En Keycloak:
 `inactive` y `period` **no son parámetros de búsqueda indexables** de FHIR — se filtran en memoria
 sobre el `Bundle` ya traído, no en la query (ver `PermissionService.hasActiveMembership`).
 
+Escribir una plantilla exige permiso sobre `Permission`, no basta con el de `Group`
+(`RoleTemplateWriteInterceptor`): crearla `Permission.c`, modificarla `Permission.u` y borrarla
+`Permission.d` (o `*.<acciones>`). En una modificación cuenta el recurso viejo y el nuevo, así que
+pasar un `Group` de `enumerated` a `definitional` o al revés también pide `Permission.u`. Los `Group`
+que no son plantilla, la lectura y la búsqueda no cambian; la cuenta de servicio queda exenta.
+
 ### `Permission` — la regla
 
 | Campo | Valor / uso |
