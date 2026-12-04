@@ -13,6 +13,8 @@ import org.hl7.fhir.r5.model.Group;
 import org.hl7.fhir.r5.model.IdType;
 import org.hl7.fhir.r5.model.Observation;
 import org.hl7.fhir.r5.model.Patient;
+import org.hl7.fhir.r5.model.Practitioner;
+import org.hl7.fhir.r5.model.PractitionerRole;
 import org.hl7.fhir.r5.model.Provenance;
 import org.hl7.fhir.r5.model.Reference;
 import org.junit.jupiter.api.Test;
@@ -27,7 +29,8 @@ import static org.awaitility.Awaitility.await;
 /**
  * El RGPD sobre datos de personas, contra un servidor real: la organización que gestiona al paciente
  * (y sus suborganizaciones) accede por la relación asistencial; cualquier otra solo con un Consent
- * activo concedido a su organización. Animales y árboles no pasan por el Consent.
+ * activo concedido a su organización. Un miembro sin organización, solo con un Consent; el owner del
+ * tenant, aunque no tenga organización, las ve todas. Animales y árboles no pasan por el Consent.
  */
 class PersonConsentIT extends AbstractFarmSuiteServerIT {
 
@@ -257,6 +260,35 @@ class PersonConsentIT extends AbstractFarmSuiteServerIT {
 	}
 
 	@Test
+	void aMemberWithoutOrganization_cannotReadNorWriteAPerson_andSeesNothingInSearches() {
+		Fixture f = personWithObservation();
+		member("pr-marta", "member");
+		asHuman("pr-marta", CAN_WRITE);
+		assertCannotRead(f);
+		assertThat(searchObservations(f)).isEmpty();
+		assertThatThrownBy(() -> tenantClient.create().resource(observationFor(f)).execute())
+			.isInstanceOf(ForbiddenOperationException.class);
+	}
+
+	@Test
+	void aMemberWithoutOrganization_readsAPersonWhenAConsentCoversTheirPractitioner() {
+		Fixture f = personWithObservation();
+		member("pr-marta", "member");
+		grant("Practitioner/pr-marta", "Patient/" + f.patientId, null, null);
+		asHuman("pr-marta", CAN_READ);
+		assertCanRead(f);
+	}
+
+	@Test
+	void theOwnerWithoutOrganization_readsAndWritesEveryPersonWithoutConsent() {
+		Fixture f = personWithObservation();
+		member("pr-owner", "owner");
+		asHuman("pr-owner", CAN_WRITE);
+		assertCanRead(f);
+		assertThatCode(() -> tenantClient.create().resource(observationFor(f)).execute()).doesNotThrowAnyException();
+	}
+
+	@Test
 	void managingOrganization_canWriteForItsPersonWithoutConsent() {
 		Fixture f = personWithObservation();
 		asHuman("pr-7", "org-1", CAN_WRITE);
@@ -309,6 +341,23 @@ class PersonConsentIT extends AbstractFarmSuiteServerIT {
 		observation.setSubject(new Reference("Patient/" + patientId));
 		String observationId = tenantClient.create().resource(observation).execute().getId().getIdPart();
 		return new Fixture(patientId, observationId);
+	}
+
+	/** Un profesional miembro del tenant sin organización, con su PractitionerRole marcado como {@code owner} o {@code member}. */
+	private void member(String practitionerId, String membership) {
+		asServiceAccount("pr-admin");
+		Practitioner practitioner = new Practitioner();
+		practitioner.setId(practitionerId);
+		practitioner.addName().setFamily(practitionerId);
+		tenantClient.update().resource(practitioner).execute();
+
+		PractitionerRole role = new PractitionerRole();
+		role.setId("role-" + practitionerId);
+		role.setActive(true);
+		role.setPractitioner(new Reference("Practitioner/" + practitionerId));
+		role.addIdentifier().setSystem("https://farmsuite.org/fhir/extensions/practitioner-role-practitioner-id").setValue(practitionerId);
+		role.addCode().addCoding().setSystem("https://farmsuite.org/fhir/CodeSystem/practitioner-role-membership").setCode(membership);
+		tenantClient.update().resource(role).execute();
 	}
 
 	/** Concede (o deniega) a la farmacia externa; {@code resourceType} nulo = cubre todos los tipos. */

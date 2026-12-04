@@ -93,9 +93,10 @@ class TaskTraceabilityIT extends AbstractFarmSuiteServerIT {
 		asServiceAccount("pr-admin");
 		Patient patient = new Patient();
 		patient.addName().setFamily("Doe");
+		patient.setManagingOrganization(new Reference("Organization/org-1"));
 		String patientId = tenantClient.create().resource(patient).execute().getId().getIdPart();
 
-		asHuman("pr-7", List.of("Patient.rs"));
+		asHuman("pr-7", "org-1", List.of("Patient.rs"));
 		tenantClient.read().resource(Patient.class).withId(new IdType("Patient", patientId)).execute();
 
 		asServiceAccount("pr-admin");
