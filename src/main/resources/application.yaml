@@ -126,8 +126,9 @@ farmsuite:
     # descarta (best-effort) en vez de retener la transacción de la Task.
     timeout: 5s
   consent:
-    # true: una sesión sin organización no accede ni escribe datos de personas. false (por ahora): se
-    # permite, porque el dueño del tenant puede no haber elegido organización; pasar a true cuando
+    # Una sesión sin organización solo accede a datos de personas sin Consent si es la del owner del
+    # tenant; cualquier otro miembro sin organización, solo a las que un Consent le cubra.
+    # true: tampoco el owner sin organización accede ni escribe datos de personas; pasar a true cuando
     # el login exija organización y las personas tengan managingOrganization.
     require-organization: false
   traceability:
