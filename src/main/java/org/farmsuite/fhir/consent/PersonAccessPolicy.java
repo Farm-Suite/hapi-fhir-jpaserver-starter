@@ -10,7 +10,10 @@ import java.time.Instant;
  * datos) para poder probarla entera.
  *
  * <ol>
- *   <li>Un animal o una planta no tienen consentimiento: se rigen por los permisos de la organización.</li>
+ *   <li>Un animal o una planta no tienen consentimiento ni límite por organización: los ve y los edita
+ *       cualquier sesión del tenant con permiso sobre {@code Patient}, sea cual sea su
+ *       {@code managingOrganization}. Regla provisional: está previsto restringirlo a la organización
+ *       propietaria y sus suborganizaciones.</li>
  *   <li>Una persona la ve, <b>sin consentimiento</b>, la organización que la gestiona
  *       ({@code Patient.managingOrganization}) y las suborganizaciones de esta: acceden por la
  *       relación asistencial.</li>
